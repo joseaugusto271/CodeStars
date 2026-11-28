@@ -187,6 +187,7 @@
   <symbol id="i-sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M2 12h2M20 12h2M5 5l1.5 1.5M17.5 17.5L19 19M5 19l1.5-1.5M17.5 6.5L19 5"/></symbol>
   <symbol id="i-trash" viewBox="0 0 24 24"><path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 11v6M14 11v6"/></symbol>
   <symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="6.5"/><path d="M16 16l4.5 4.5"/></symbol>
+  <symbol id="i-bag" viewBox="0 0 24 24"><path d="M5 8h14l-1 12H6z"/><path d="M9 8V6a3 3 0 0 1 6 0v2"/></symbol>
   <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
   <symbol id="i-x" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></symbol>
   <symbol id="i-code" viewBox="0 0 24 24"><path d="M8 7l-5 5 5 5M16 7l5 5-5 5M14 4l-4 16"/></symbol>
@@ -632,7 +633,7 @@
   <i id="vpFimApp" aria-hidden="true"></i>
   <header id="hdrApp">
     <a class="logo" id="logoApp" href="#" aria-label="CodeStars"><img src="logo-codestars.svg" alt="" width="161" height="42"></a>
-    <nav class="tabs" aria-label="Principal"><a class="on" href="#" data-v="painel" aria-current="page">Painel</a><a href="#" data-v="praticar">Praticar</a><a href="#" data-v="projetos">Projetos</a><a href="#" data-v="ranking">Ranking</a><a href="#" data-v="ajuda">Ajuda</a></nav>
+    <nav class="tabs" aria-label="Principal"><a class="on" href="#" data-v="painel" aria-current="page">Painel</a><a href="#" data-v="praticar">Praticar</a><a href="#" data-v="projetos">Projetos</a><a href="#" data-v="ranking">Ranking</a><a href="#" data-v="loja">Loja</a><a href="#" data-v="ajuda">Ajuda</a></nav>
     <div class="dir">
       <button class="avatar" id="avatar" type="button" aria-label="Abrir perfil">?</button>
     </div>
@@ -646,7 +647,7 @@
         <button class="mascote" id="mascote" type="button" aria-label="Estrela mascote, clique para ela falar">
         <svg viewBox="0 0 100 100" aria-hidden="true"><polygon points="50,10 61.8,37.8 91.8,40.4 69,60.2 75.9,89.6 50,74 24.1,89.6 31,60.2 8.2,40.4 38.2,37.8" fill="#ffcc00" stroke="#ffcc00" stroke-width="8" stroke-linejoin="round"/><circle class="pisca" cx="42" cy="52" r="3.4" fill="#1e1230"/><circle class="pisca" cx="58" cy="52" r="3.4" fill="#1e1230"/><path d="M43 61Q50 68 57 61" fill="none" stroke="#1e1230" stroke-width="3" stroke-linecap="round"/></svg>
       </button>
-        <div class="pn-txt"><p class="ph-kick">Seu painel</p><h1>Olá, <em id="nomeSaudacao">Estrela</em>!</h1><p class="fala" id="fala" role="status"></p></div>
+        <div class="pn-txt"><p class="ph-kick" id="pnKick">Seu painel</p><h1>Olá, <em id="nomeSaudacao">Estrela</em>!</h1><p class="fala" id="fala" role="status"></p></div>
       </div>
       <div class="pn-meta" role="group" aria-label="Meta de hoje"><div class="anel"><div class="ring" id="ring"><span id="ringNum">0/2</span></div><p id="metaTxt"></p></div><div class="dias" id="dias" aria-label="Semana"></div></div>
     </section>
@@ -672,6 +673,7 @@
 
       <aside>
         <div class="card mini stats vem" id="pnStats"></div>
+        <div class="card mini lj-card vem" id="pnLoja" hidden></div>
         <div class="card mini rk-mini vem"><h3>Ranking da <em>semana</em></h3>
           <ol id="rankList"></ol>
           <a class="ver-mais" href="#" data-v="ranking">Ver ranking completo →</a>
@@ -756,6 +758,7 @@
             <fieldset class="opts"><legend>Tema</legend>
               <div class="seg-r"><label class="opt"><input type="radio" name="tema" value="escuro"><span><svg class="i" aria-hidden="true"><use href="#i-moon"/></svg> Escuro</span></label><label class="opt"><input type="radio" name="tema" value="claro"><span><svg class="i" aria-hidden="true"><use href="#i-sun"/></svg> Claro</span></label><label class="opt"><input type="radio" name="tema" value="auto"><span>Automático</span></label></div>
             </fieldset>
+            <p class="dica" id="pfPaletaNota" hidden></p>
           </div>
         </div>
       </section>
@@ -870,6 +873,25 @@
     </div>
   </section>
 
+  <!-- loja de recompensas -->
+  <section class="wrap larga" id="loja" hidden>
+    <div class="lj-topo vem">
+      <div>
+        <p class="ph-kick">Recompensas</p>
+        <h1>Gaste suas <em>estrelas</em></h1>
+        <p class="fala">Troque as estrelas que você ganhou por temas de cores para o site inteiro, molduras, acessórios para a mascote e muito mais. Gastar não derruba você no ranking.</p>
+      </div>
+      <div class="lj-saldo" id="ljSaldo" role="status" aria-live="polite"></div>
+    </div>
+    <div class="faixa-pg vem" data-txt="Estrelas viram estilo ★ Seu site, do seu jeito ★" aria-hidden="true"></div>
+    <div class="lc-dica" id="ljAviso" hidden><svg class="i" aria-hidden="true"><use href="#i-warn"/></svg> <strong>A loja ainda não foi instalada no banco.</strong> No Supabase, abra o <strong>SQL Editor</strong>, rode o arquivo <strong>loja.sql</strong> e recarregue esta página (Ctrl + Shift + R).</div>
+    <div id="ljCorpo">
+      <div class="lj-abas vem"><div class="seg" role="tablist" id="ljAbas" aria-label="Categorias da loja"></div></div>
+      <p class="lj-desc" id="ljDesc"></p>
+      <div class="lj-grid" id="ljGrid"></div>
+    </div>
+  </section>
+
   <!-- ajuda -->
   <section class="wrap" id="ajuda" hidden>
     <div class="ptopo vem"><div><p class="ph-kick">Central de ajuda</p><h1>Como podemos <em>ajudar</em>?</h1><p class="fala">Dúvidas sobre o CodeStars? Comece por aqui.</p></div></div>
@@ -945,6 +967,7 @@
       <div class="msgs" id="ajMsgs" hidden></div>
     </form>
   </section>
+  <div class="lj-previa" id="ljPrevia" hidden role="region" aria-label="Experimentando um item da loja"></div>
   <div class="seguidor" id="cursorApp" aria-hidden="true"></div>
 </div>
 

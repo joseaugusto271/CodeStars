@@ -269,9 +269,9 @@ function telaDe(t){
   $('carregando').hidden = t !== 'carregando';
   $('telaLogin').hidden  = t !== 'login';
   $('telaApp').hidden    = t !== 'app';
-  if (t !== 'app') document.documentElement.dataset.tema = 'escuro';
+  if (t !== 'app'){ document.documentElement.dataset.tema = 'escuro'; limpaLojaVisual(); }   // a paleta da loja só vale depois do login
 }
-const VIEWS = ['painel','perfil','projetos','praticar','ranking','ajuda'];
+const VIEWS = ['painel','perfil','projetos','praticar','ranking','loja','ajuda'];
 let editorIniciado = false;
 function vai(v){
   VIEWS.forEach(id => $(id).hidden = (id !== v));
@@ -284,6 +284,7 @@ function vai(v){
   if (v === 'praticar') pintaPratica();
   if (v === 'ranking') carregaRankingGeral();
   if (v === 'ajuda') carregaMensagens();
+  lojaAoIr(v);
   scrollTo(0,0);
 }
 document.querySelectorAll('a[data-v]').forEach(a => a.addEventListener('click', e => { e.preventDefault(); vai(a.dataset.v); }));
@@ -1374,12 +1375,16 @@ function pinta(el, p){
   else el.textContent = ((p.nome||'').trim()[0]||'?').toUpperCase();
 }
 const mqEsc = matchMedia('(prefers-color-scheme: dark)');
-function aplicaTema(t){ document.documentElement.dataset.tema = t === 'auto' ? (mqEsc.matches ? 'escuro' : 'claro') : t; }
+function aplicaTema(t){
+  const d = document.documentElement.dataset, pal = lojaOk ? efetivo('paleta') : null;    // um tema comprado na loja manda no claro/escuro
+  if (pal){ d.paleta = chaveDe(pal); d.tema = (pal.dados && pal.dados.modo) === 'claro' ? 'claro' : 'escuro'; }
+  else { delete d.paleta; d.tema = t === 'auto' ? (mqEsc.matches ? 'escuro' : 'claro') : t; }
+}
 mqEsc.addEventListener('change', () => { if (perfil && !$('telaApp').hidden) aplicaTema(perfil.tema); });
 function pintaApp(){
   pinta($('avatar'), perfil);
   $('avatar').setAttribute('aria-label', 'Abrir perfil de ' + perfil.nome);
-  aplicaTema(perfil.tema); pintaPainel();
+  aplicaLoja(); pintaPainel(); pintaPainelLoja();
 }
 const temSenha = () => ((usuario.app_metadata && usuario.app_metadata.providers) || [usuario.app_metadata && usuario.app_metadata.provider]).includes('email');
 
@@ -1943,7 +1948,7 @@ async function entrou(user){
   usuario = user; telaDe('carregando');
   $('cargaErro').hidden = true; $('splTxt').hidden = false;
   try{
-    await carregaTudo(); carregaPraticaLocal();
+    await carregaTudo(); carregaPraticaLocal(); await carregaLoja();
     moduloSel = null; editorIniciado = false;
     pintaApp(); telaDe('app'); vai('painel');
   }catch (err){
@@ -1955,7 +1960,7 @@ function saiu(avisar){
   $('aula').hidden = true; $('proj').hidden = true; document.documentElement.classList.remove('au-aberta');
   usuario = null; projetosFinais = []; envios = []; projEstrelas = {}; perfil = null; projetos = []; projAtual = null; feitas = new Set(); editorIniciado = false;
   $('res').srcdoc = ''; $('lgSenha').value = ''; $('lgNova').value = ''; $('lgNova2').value = '';
-  telaDe('login'); modo('entrar');
+  resetaLoja(); telaDe('login'); modo('entrar');
   if (avisar) aviso('Você saiu da conta. Até a próxima lição!');
 }
 $('tentar').addEventListener('click', () => { if (usuario) entrou(usuario); });
@@ -1971,6 +1976,204 @@ async function tratar(evento, sessao){
     saiu(evento === 'SIGNED_OUT');
   }
 }
+
+/* =====================================================================
+   13) LOJA DE RECOMPENSAS: gastar estrelas em temas de cores (o site inteiro),
+       molduras, acessórios da mascote, efeitos de cursor e títulos.
+       O saldo e as compras ficam no banco (loja.sql); aqui só aparece e se aplica.
+   ===================================================================== */
+const LOJA_CATS = [
+  ['paleta',  'Temas de cores', 'Cada tema troca as cores do site inteiro, da lição ao ranking.'],
+  ['moldura', 'Molduras',       'Um anel em volta da sua foto, no topo da tela e no perfil.'],
+  ['mascote', 'Mascote',        'Acessórios para a estrela do seu painel.'],
+  ['cursor',  'Cursor',         'Um efeito que acompanha o mouse (só em telas com mouse).'],
+  ['titulo',  'Títulos',        'Uma frase no seu painel, no lugar de “Seu painel”.']
+];
+let lojaOk = false, lojaItens = [], lojaCat = 'paleta', previa = null, lojaConfirma = null, lojaTs = 0, lojaTmConf = 0;
+let lojaEst = { ganhas: 0, gastas: 0, saldo: 0, compras: [], equipados: {} };
+const normEst = d => { d = d || {}; return { ganhas: +d.ganhas || 0, gastas: +d.gastas || 0, saldo: +d.saldo || 0, compras: Array.isArray(d.compras) ? d.compras : [], equipados: d.equipados || {} }; };
+const itemPor = id => lojaItens.find(i => i.id === id) || null;
+const chaveDe = it => (it && it.dados && it.dados.chave) || '';
+const efetivoId = tipo => (previa && previa.tipo === tipo) ? previa.id : (lojaEst.equipados[tipo] || null);   // o que está valendo agora (a prévia vence)
+const efetivo = tipo => lojaOk ? itemPor(efetivoId(tipo)) : null;
+
+async function carregaLoja(){
+  try {
+    const [it, es] = await Promise.all([ sb.from('loja_itens').select('*').order('ordem'), sb.rpc('loja_estado') ]);
+    if (it.error) throw it.error; if (es.error) throw es.error;
+    lojaItens = it.data || []; lojaEst = normEst(es.data); lojaOk = lojaItens.length > 0; lojaTs = Date.now();
+  } catch (e){ lojaOk = false; lojaItens = []; lojaEst = normEst(); console.warn('Loja indisponível (rode o loja.sql no Supabase):', e && e.message); }
+}
+async function atualizaEstadoLoja(forca){
+  if (!lojaOk || !sb) return; if (!forca && Date.now() - lojaTs < 15000) return; lojaTs = Date.now();
+  try { const r = await sb.rpc('loja_estado'); if (!r.error) lojaEst = normEst(r.data); } catch (e) {}
+}
+function resetaLoja(){ lojaOk = false; lojaItens = []; lojaEst = normEst(); previa = null; lojaConfirma = null; $('ljPrevia').hidden = true; limpaLojaVisual(); }
+function limpaLojaVisual(){ const d = document.documentElement.dataset; ['paleta', 'moldura', 'cursor', 'mascote'].forEach(k => delete d[k]); document.documentElement.classList.remove('trocando'); }
+
+/* ---------- aplicar o que está em uso (ou em prévia) no site inteiro ---------- */
+function trocaSuave(){ const h = document.documentElement; h.classList.add('trocando'); clearTimeout(trocaSuave.t); trocaSuave.t = setTimeout(() => h.classList.remove('trocando'), 750); }
+function aplicaLoja(suave){
+  if (suave && !rmov) trocaSuave();
+  const d = document.documentElement.dataset, pon = (k, v) => { if (v) d[k] = v; else delete d[k]; };
+  aplicaTema(perfil ? perfil.tema : 'escuro');
+  pon('moldura', chaveDe(efetivo('moldura'))); pon('cursor', chaveDe(efetivo('cursor'))); pon('mascote', chaveDe(efetivo('mascote')));
+  pintaMascote(); pintaTitulo(); pintaNotaPaleta();
+}
+const ACESS = {
+  oculos: '<rect x="34" y="47" width="15" height="11" rx="4.5" fill="#15101f"/><rect x="51" y="47" width="15" height="11" rx="4.5" fill="#15101f"/><path d="M49 51.5h2" stroke="#15101f" stroke-width="2.4"/><path d="M37 50.5l5-1.6M54 50.5l5-1.6" stroke="#fff" stroke-opacity=".55" stroke-width="1.6" stroke-linecap="round"/>',
+  formatura: '<path d="M37 12v9c8 6 18 6 26 0v-9z" fill="#26203a"/><polygon points="50,-4 80,6 50,17 20,6" fill="#3b3160"/><path d="M50 6l24 6v14" fill="none" stroke="#ffcc00" stroke-width="1.8" stroke-linecap="round"/><circle cx="74" cy="28" r="2.6" fill="#ffcc00"/>',
+  coroa: '<path d="M35 14L37 -4L44 5L50 -8L56 5L63 -4L65 14Z" fill="#ff6b6b" stroke="#a52a3a" stroke-width="1.4" stroke-linejoin="round"/><circle cx="37" cy="-4" r="2.3" fill="#fff"/><circle cx="50" cy="-8" r="2.7" fill="#fff"/><circle cx="63" cy="-4" r="2.3" fill="#fff"/><rect x="35" y="13" width="30" height="5" rx="2" fill="#a52a3a"/>',
+  fone: '<path d="M17 50C17 -6 83 -6 83 50" fill="none" stroke="#2b2840" stroke-width="5" stroke-linecap="round"/><rect x="9" y="44" width="12" height="20" rx="5.5" fill="#ff4fd8"/><rect x="79" y="44" width="12" height="20" rx="5.5" fill="#ff4fd8"/>'
+};
+const ESTRELA_SVG = '<polygon points="50,10 61.8,37.8 91.8,40.4 69,60.2 75.9,89.6 50,74 24.1,89.6 31,60.2 8.2,40.4 38.2,37.8" fill="#ffcc00" stroke="#ffcc00" stroke-width="8" stroke-linejoin="round"/><circle cx="42" cy="52" r="3.4" fill="#1e1230"/><circle cx="58" cy="52" r="3.4" fill="#1e1230"/><path d="M43 61Q50 68 57 61" fill="none" stroke="#1e1230" stroke-width="3" stroke-linecap="round"/>';
+function pintaMascote(){
+  const sv = document.querySelector('#mascote svg'); if (!sv) return;
+  sv.querySelectorAll('.acess').forEach(n => n.remove());
+  const k = chaveDe(efetivo('mascote')); if (k && ACESS[k]) sv.insertAdjacentHTML('beforeend', '<g class="acess">' + ACESS[k] + '</g>');
+}
+function pintaTitulo(){ const t = efetivo('titulo'); $('pnKick').textContent = t ? t.nome : 'Seu painel'; }
+function pintaNotaPaleta(){
+  const n = $('pfPaletaNota'), pal = efetivo('paleta'); n.hidden = !pal;
+  if (pal) n.textContent = 'Você está usando o tema “' + pal.nome + '” da Loja, por isso claro, escuro e automático ficam em espera. Para voltar a eles, escolha “Roxo clássico” na Loja.';
+}
+
+/* ---------- a página da loja ---------- */
+const lojaPorOrdem = (a, b) => (a.ordem || 0) - (b.ordem || 0);
+const inicialDoAluno = () => ((perfil && perfil.nome) || '?').trim().charAt(0).toUpperCase() || '?';
+function visualItem(tipo, it){
+  const k = it ? chaveDe(it) : 'nenhum';
+  if (tipo === 'paleta'){ const c = it ? ((it.dados && it.dados.cores) || []) : ['#2c1450', '#3a1b66', '#f2f26b', '#fffde3']; return '<div class="lj-pal" style="--c1:' + c[0] + ';--c2:' + c[1] + ';--c3:' + c[2] + ';--c4:' + c[3] + '"><i></i><i></i><i></i><b></b></div>'; }
+  if (tipo === 'moldura') return '<span class="mold-demo" data-m="' + k + '">' + esc(inicialDoAluno()) + '</span>';
+  if (tipo === 'mascote') return '<svg class="lj-mas" viewBox="0 0 100 100" aria-hidden="true">' + ESTRELA_SVG + (ACESS[k] || '') + '</svg>';
+  if (tipo === 'cursor') return '<div class="cur-demo" data-c="' + k + '" aria-hidden="true"><i></i><i></i><i></i><i></i></div>';
+  return '<span class="lj-tit' + (it ? '' : ' padrao') + '">' + esc(it ? it.nome : 'Seu painel') + '</span>';
+}
+const PADRAO = { paleta: ['Roxo clássico', 'O visual de sempre do CodeStars, com claro, escuro e automático.'], moldura: ['Sem moldura', 'Só a sua foto.'], mascote: ['Estrela pelada', 'A mascote do jeito que ela veio ao mundo.'], cursor: ['Cursor comum', 'Sem efeitos.'], titulo: ['Seu painel', 'O texto de sempre.'] };
+function cardHtml(tipo, it){
+  const padrao = !it, id = padrao ? '' : it.id, eq = lojaEst.equipados[tipo] || '';
+  const usando = padrao ? !eq : eq === it.id, tem = padrao || lojaEst.compras.includes(it.id), falta = padrao ? 0 : Math.max(0, it.preco - lojaEst.saldo);
+  let ac;
+  if (usando) ac = '<span class="lj-uso">' + ICO('check') + ' Em uso</span>' + (padrao ? '' : '<button type="button" class="lj-bt sec" data-acao="tirar" data-tipo="' + tipo + '">Tirar</button>');
+  else if (tem) ac = '<button type="button" class="lj-bt prim" data-acao="usar" data-tipo="' + tipo + '" data-id="' + id + '">Usar</button>';
+  else {
+    const conf = lojaConfirma === it.id;
+    ac = '<button type="button" class="lj-bt prim' + (conf ? ' conf' : '') + '" data-acao="comprar" data-id="' + it.id + '"' + (falta ? ' disabled' : '') + '>' + (falta ? 'Faltam ' + falta + ' ★' : conf ? 'Confirmar · −' + it.preco + ' ★' : 'Comprar · ' + it.preco + ' ★') + '</button>';
+    if (['paleta', 'moldura', 'cursor'].includes(tipo)) ac += '<button type="button" class="lj-bt sec" data-acao="previa" data-tipo="' + tipo + '" data-id="' + it.id + '">Experimentar</button>';
+  }
+  const nome = padrao ? PADRAO[tipo][0] : it.nome, desc = padrao ? PADRAO[tipo][1] : it.descricao;
+  return '<article class="lj-item' + (usando ? ' em-uso' : '') + '" data-id="' + id + '"><div class="lj-vis">' + visualItem(tipo, it) + '</div><div class="lj-info"><h3>' + esc(nome) + '</h3><p>' + esc(desc) + '</p></div><div class="lj-acoes">' + ac + '</div></article>';
+}
+function pintaSaldo(){
+  const s = lojaEst.saldo;
+  $('ljSaldo').innerHTML = '<div class="lj-sal-n">' + ICO('star', 1) + '<b id="ljSaldoN">' + s + '</b></div><p class="lj-sal-t">' + plural(s, 'estrela para gastar', 'estrelas para gastar') + '</p><dl class="lj-sal-d"><div><dt>Ganhas</dt><dd>' + lojaEst.ganhas + '</dd></div><div><dt>Gastas</dt><dd>' + lojaEst.gastas + '</dd></div></dl>';
+}
+function pintaLoja(){
+  $('ljAviso').hidden = lojaOk; $('ljCorpo').hidden = !lojaOk; pintaSaldo(); if (!lojaOk) return;
+  $('ljAbas').innerHTML = LOJA_CATS.map(([k, nome]) => {
+    const todos = lojaItens.filter(i => i.tipo === k), tem = todos.filter(i => lojaEst.compras.includes(i.id)).length;
+    return '<button class="seg-b' + (k === lojaCat ? ' on' : '') + '" role="tab" aria-selected="' + (k === lojaCat) + '" data-cat="' + k + '" type="button">' + nome + ' <span class="seg-n">' + tem + '/' + todos.length + '</span></button>';
+  }).join('');
+  $('ljDesc').textContent = LOJA_CATS.find(c => c[0] === lojaCat)[2];
+  $('ljGrid').innerHTML = cardHtml(lojaCat, null) + lojaItens.filter(i => i.tipo === lojaCat).sort(lojaPorOrdem).map(i => cardHtml(lojaCat, i)).join('');
+  $('ljGrid').querySelectorAll('.mold-demo').forEach(el => pinta(el, perfil));
+}
+function pintaPainelLoja(){
+  const el = $('pnLoja'); el.hidden = !lojaOk; if (!lojaOk) return;
+  const s = lojaEst.saldo, barato = lojaItens.filter(i => !lojaEst.compras.includes(i.id)).sort((a, b) => a.preco - b.preco)[0];
+  const dica = !barato ? 'Você já tem todos os itens. Que coleção!' : (s >= barato.preco ? 'Dá para comprar: <b>' + esc(barato.nome) + '</b> (' + barato.preco + ' ★).' : 'Faltam <b>' + (barato.preco - s) + ' ★</b> para ' + esc(barato.nome) + '.');
+  el.innerHTML = '<h3>Loja de <em>recompensas</em></h3><p class="lj-pn-s">' + ICO('star', 1) + ' <b>' + s + '</b> ' + plural(s, 'estrela', 'estrelas') + ' para gastar</p><p class="lj-pn-d">' + dica + '</p><button class="btn" type="button" id="pnLojaBt">Ver a loja</button>';
+  $('pnLojaBt').addEventListener('click', () => vai('loja'));
+}
+function contaAte(el, de, para){
+  if (!el) return; if (rmov || de === para){ el.textContent = para; return; }
+  const t0 = performance.now(), dur = 900;
+  (function f(t){ const k = Math.min(1, (t - t0) / dur), e = 1 - Math.pow(1 - k, 3); el.textContent = Math.round(de + (para - de) * e); if (k < 1) requestAnimationFrame(f); })(t0);
+}
+function lojaAoIr(v){
+  if (v !== 'loja' && previa) cancelaPrevia();
+  if (v === 'loja'){ pintaLoja(); atualizaEstadoLoja(true).then(() => { pintaLoja(); pintaPainelLoja(); contaAte($('ljSaldoN'), 0, lojaEst.saldo); }); }
+  else if (v === 'painel') atualizaEstadoLoja().then(pintaPainelLoja);
+}
+
+/* ---------- experimentar antes de comprar ---------- */
+function mostraPrevia(){
+  const el = $('ljPrevia'), it = previa && itemPor(previa.id); el.hidden = !it; if (!it) return;
+  const tem = lojaEst.compras.includes(it.id), falta = Math.max(0, it.preco - lojaEst.saldo), conf = lojaConfirma === it.id;
+  const dica = it.tipo === 'cursor' ? ' Mexa o mouse para ver o efeito.' : '';
+  el.innerHTML = '<span class="lj-pv-t">Experimentando <b>' + esc(it.nome) + '</b>.' + dica + '</span>' +
+    (tem ? '<button type="button" class="lj-bt prim" data-acao="usar" data-tipo="' + it.tipo + '" data-id="' + it.id + '">Usar</button>'
+         : '<button type="button" class="lj-bt prim' + (conf ? ' conf' : '') + '" data-acao="comprar" data-id="' + it.id + '"' + (falta ? ' disabled' : '') + '>' + (falta ? 'Faltam ' + falta + ' ★' : conf ? 'Confirmar · −' + it.preco + ' ★' : 'Comprar · ' + it.preco + ' ★') + '</button>') +
+    '<button type="button" class="lj-bt sec" data-acao="fim-previa">Voltar ao meu visual</button>';
+}
+function iniciaPrevia(tipo, id){ previa = { tipo, id }; aplicaLoja(true); pintaLoja(); mostraPrevia(); }
+function cancelaPrevia(){ previa = null; lojaConfirma = null; $('ljPrevia').hidden = true; aplicaLoja(true); pintaLoja(); }
+
+/* ---------- comprar e usar ---------- */
+function festa(id){
+  if (rmov) return; const grid = $('ljGrid'), card = grid.querySelector('.lj-item[data-id="' + id + '"]'); if (!card) return;
+  const x = card.offsetLeft + card.offsetWidth / 2, y = card.offsetTop + 80;
+  for (let i = 0; i < 14; i++){
+    const b = document.createElement('i'), ang = Math.random() * 6.28, d = 80 + Math.random() * 120;
+    b.className = 'bolha'; b.textContent = '★';
+    b.style.cssText = 'left:' + x + 'px;top:' + y + 'px;--dx:' + (Math.cos(ang) * d).toFixed(0) + 'px;--dy:' + (Math.sin(ang) * d).toFixed(0) + 'px;--rot:' + (Math.random() * 360 - 180).toFixed(0) + 'deg;--s:' + Math.random().toFixed(2);
+    grid.appendChild(b); setTimeout(() => b.remove(), 1000);
+  }
+}
+async function compra(id){
+  const it = itemPor(id); if (!it) return; lojaConfirma = null; clearTimeout(lojaTmConf);
+  const antes = lojaEst.saldo, r = await sb.rpc('loja_comprar', { p_item: id });
+  if (r.error){ aviso(traduz(r.error)); await atualizaEstadoLoja(true); pintaLoja(); mostraPrevia(); pintaPainelLoja(); return; }
+  lojaEst = normEst(r.data); lojaTs = Date.now();
+  const e = await sb.rpc('loja_equipar', { p_tipo: it.tipo, p_item: id }); if (!e.error) lojaEst = normEst(e.data);
+  previa = null; $('ljPrevia').hidden = true; aplicaLoja(true); pintaLoja(); pintaPainelLoja();
+  contaAte($('ljSaldoN'), antes, lojaEst.saldo); festa(id);
+  aviso('Comprado: ' + it.nome + '! Já está em uso.');
+}
+async function usa(tipo, id){
+  const r = await sb.rpc('loja_equipar', { p_tipo: tipo, p_item: id || null });
+  if (r.error){ aviso(traduz(r.error)); return; }
+  lojaEst = normEst(r.data); lojaTs = Date.now();
+  if (previa && previa.tipo === tipo){ previa = null; $('ljPrevia').hidden = true; }
+  aplicaLoja(true); pintaLoja(); pintaPainelLoja();
+}
+function lojaClique(e){
+  const b = e.target.closest('[data-acao]'); if (!b || b.disabled) return;
+  const { acao, id, tipo } = b.dataset, daBarra = !!b.closest('#ljPrevia');
+  if (acao === 'comprar'){
+    if (lojaConfirma === id){ compra(id); return; }
+    lojaConfirma = id; pintaLoja(); mostraPrevia();      // primeiro clique só pede a confirmação; evita gastar sem querer
+    const volta = document.querySelector(daBarra ? '#ljPrevia [data-acao="comprar"]' : '#ljGrid [data-acao="comprar"][data-id="' + id + '"]'); if (volta) volta.focus();
+    clearTimeout(lojaTmConf); lojaTmConf = setTimeout(() => { lojaConfirma = null; pintaLoja(); mostraPrevia(); }, 3500);
+  }
+  else if (acao === 'usar') usa(tipo, id);
+  else if (acao === 'tirar') usa(tipo, null);
+  else if (acao === 'previa') iniciaPrevia(tipo, id);
+  else if (acao === 'fim-previa') cancelaPrevia();
+}
+$('ljAbas').addEventListener('click', e => { const b = e.target.closest('[data-cat]'); if (!b) return; lojaCat = b.dataset.cat; lojaConfirma = null; pintaLoja(); });
+$('ljGrid').addEventListener('click', lojaClique);
+$('ljPrevia').addEventListener('click', lojaClique);
+addEventListener('keydown', e => { if (e.key === 'Escape' && previa) cancelaPrevia(); });
+
+/* ---------- efeitos de cursor (só no app, em telas com mouse, fora das lições) ---------- */
+(function(){
+  if (!matchMedia('(hover:hover) and (pointer:fine)').matches) return;
+  let ult = 0, matiz = 0; const CODIGO = '{}<>/;=()#[]';
+  addEventListener('pointermove', e => {
+    const tipo = document.documentElement.dataset.cursor, app = $('telaApp');
+    if (!tipo || rmov || app.hidden || document.documentElement.classList.contains('au-aberta')) return;
+    const t = performance.now(); if (t - ult < 48) return; ult = t;
+    const z = parseFloat(getComputedStyle(document.documentElement).zoom) || 1, p = document.createElement('i');
+    p.className = 'part ' + (tipo === 'estrelas' ? 'p-est' : tipo === 'faiscas' ? 'p-fai' : 'p-arco');
+    p.style.left = (e.clientX / z) + 'px'; p.style.top = (e.clientY / z) + 'px';
+    p.style.setProperty('--dx', ((Math.random() - .5) * 44).toFixed(0) + 'px'); p.style.setProperty('--dy', (18 + Math.random() * 34).toFixed(0) + 'px');
+    p.style.setProperty('--rot', ((Math.random() - .5) * 200).toFixed(0) + 'deg'); p.style.setProperty('--s', Math.random().toFixed(2));
+    if (tipo === 'estrelas') p.textContent = '★'; else if (tipo === 'faiscas') p.textContent = CODIGO.charAt(Math.floor(Math.random() * CODIGO.length));
+    else { matiz = (matiz + 28) % 360; p.style.background = 'hsl(' + matiz + ',90%,60%)'; }
+    app.appendChild(p); setTimeout(() => p.remove(), 1000);
+  }, { passive: true });
+})();
 
 (function iniciar(){
   telaDe('carregando'); modo('entrar');
